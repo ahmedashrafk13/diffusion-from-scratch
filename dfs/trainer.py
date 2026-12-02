@@ -38,7 +38,28 @@ def save_checkpoint(path: Path, model, ema, opt, scaler, step: int, cfg: UNetCon
         "scaler": scaler.state_dict(), "step": step, "unet_config": asdict(cfg), "meta": meta,
         "rng": {"torch": torch.get_rng_state(), "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None},
     }, tmp)
-    tmp.replace(path)  # atomic on the same volume: an interrupted save never corrupts the last good checkpoint
+    # last.pt -> last.prev.pt, then tmp -> last.pt. Both are renames, so a crash at any point leaves at least one
+    # complete checkpoint, and a newest file that never finished syncing to Google Drive still has a fallback.
+    if path.exists():
+        path.replace(path.with_name(path.stem + ".prev" + path.suffix))
+    tmp.replace(path)
+
+
+def load_resume(path: Path):
+    """Newest loadable training checkpoint among last.pt, last.tmp (complete only if the crash came after the
+    save) and last.prev.pt, as (checkpoint, file); None when there is none. Unreadable files are reported and skipped."""
+    path = Path(path)
+    for cand in (path, path.with_suffix(".tmp"), path.with_name(path.stem + ".prev" + path.suffix)):
+        if not cand.exists():
+            continue
+        try:
+            ck = torch.load(cand, map_location="cpu", weights_only=False)
+            if not {"model", "ema", "opt", "step"} <= set(ck):
+                raise ValueError("missing keys")
+            return ck, cand
+        except Exception as e:  # truncated / half-synced file
+            print(f"WARNING: checkpoint {cand} is unreadable ({type(e).__name__}: {e}); trying an older one", flush=True)
+    return None
 
 
 def load_model(path: Path | str, device: str = "cuda", use_ema: bool = True):
@@ -76,8 +97,9 @@ def train(run_dir: Path, cfg: UNetConfig, batch_fn: Callable[[int], dict], *, sc
     step = 0
 
     ckpt = run_dir / "last.pt"
-    if ckpt.exists():
-        ck = torch.load(ckpt, map_location="cpu", weights_only=False)
+    found = load_resume(ckpt)
+    if found:
+        ck, src = found
         model.load_state_dict(ck["model"])
         ema.model.load_state_dict(ck["ema"])
         opt.load_state_dict(ck["opt"])
@@ -86,7 +108,7 @@ def train(run_dir: Path, cfg: UNetConfig, batch_fn: Callable[[int], dict], *, sc
         torch.set_rng_state(ck["rng"]["torch"])
         if ck["rng"]["cuda"] is not None and torch.cuda.is_available():
             torch.cuda.set_rng_state_all(ck["rng"]["cuda"])
-        print(f"resumed from {ckpt} at step {step}")
+        print(f"resumed from {src.name} at step {step}", flush=True)
     else:
         (run_dir / "config.json").write_text(json.dumps({"unet": asdict(cfg), "steps": steps, "batch_size": batch_size,
                                                           "lr": lr, "ema_decay": ema_decay, "p_uncond": p_uncond,

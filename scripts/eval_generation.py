@@ -111,6 +111,16 @@ def save_results(section, rows):
         print(section, k, {a: round(b, 4) if isinstance(b, float) else b for a, b in v.items()}, flush=True)
 
 
+def previous(section, train_step):
+    """Rows of `section` already saved for this checkpoint, so a rerun after a disconnect skips them."""
+    p = RES / "generation.json"
+    rows = json.loads(p.read_text()).get(section, {}) if p.exists() else {}
+    keep = {k: v for k, v in rows.items() if v.get("train_step") == train_step}
+    if keep:
+        print(f"{section}: reusing {len(keep)} finished row(s): {', '.join(keep)}", flush=True)
+    return keep
+
+
 def ckpt(name):
     return profile.RUNS / name / "last.pt"
 
@@ -118,10 +128,14 @@ def ckpt(name):
 def exp_samplers():
     model, diff, meta = load_model(ckpt("cifar10_cond_cosine"))
     ref = real_feats("cifar10")
+    prev = previous("samplers_cifar10_w1", meta["step"])
     rows = {}
     nd = profile.P["n_eval_ddpm"]
     for label, kw, n in [("DDIM-20", dict(steps=20), N), ("DDIM-50", dict(steps=50), N), ("DDIM-100", dict(steps=100), N),
                          ("DDIM-50 eta=1", dict(steps=50, eta=1.0), N), ("DDPM-1000", dict(sampler="ddpm"), nd)]:
+        if label in prev:
+            rows[label] = prev[label]
+            continue
         imgs, y, sec = generate(model, diff, n, guidance=1.0, **kw)
         rows[label] = {**score(imgs, y, ref, n_small=nd if nd < N else None), "sec_per_img": sec,
                        "train_step": meta["step"]}
@@ -134,7 +148,11 @@ def exp_schedule():
     rows = {}
     for sched in ["linear", "cosine"]:
         model, diff, meta = load_model(ckpt(f"cifar10_cond_{sched}"))
+        prev = previous("schedule_cifar10_ddim50", meta["step"])
         for w in [1.0, 2.0]:
+            if f"{sched} w={w:g}" in prev:
+                rows[f"{sched} w={w:g}"] = prev[f"{sched} w={w:g}"]
+                continue
             imgs, y, sec = generate(model, diff, N, steps=50, guidance=w)
             rows[f"{sched} w={w:g}"] = {**score(imgs, y, ref), "train_step": meta["step"]}
             save_results("schedule_cifar10_ddim50", rows)
@@ -146,10 +164,14 @@ def exp_schedule():
 def exp_guidance():
     model, diff, meta = load_model(ckpt("cifar10_cond_cosine"))
     ref = real_feats("cifar10")
+    prev = previous("guidance_cifar10_ddim50", meta["step"])
     rows = {}
     for w in [0.0, 1.0, 1.5, 2.0, 3.0, 5.0, 7.5]:
+        if f"w={w:g}" in prev:
+            rows[f"w={w:g}"] = prev[f"w={w:g}"]
+            continue
         imgs, y, _ = generate(model, diff, N, steps=50, guidance=w)
-        r = score(imgs, y, ref)
+        r = {**score(imgs, y, ref), "train_step": meta["step"]}
         if w == 0.0:  # unconditional samples: CLIP vs the label they were *not* conditioned on is still informative
             r["note"] = "unconditional (null token); clip_score measured against the batch's nominal labels"
         rows[f"w={w:g}"] = r
@@ -159,11 +181,15 @@ def exp_guidance():
 def exp_celeba():
     model, diff, meta = load_model(ckpt("celeba64_uncond"))
     ref = real_feats("celeba64")
+    prev = previous("celeba64_samplers", meta["step"])
     rows = {}
     nd = profile.P["n_eval_celeba_ddpm"]  # DDPM is 20x slower than DDIM-50, so it gets fewer samples
     bs = max(8, profile.P["eval_batch"] // 2)
     for label, kw, n in [("DDIM-20", dict(steps=20), N), ("DDIM-50", dict(steps=50), N), ("DDIM-100", dict(steps=100), N),
                          ("DDPM-1000", dict(sampler="ddpm"), nd)]:
+        if label in prev:
+            rows[label] = prev[label]
+            continue
         imgs, _, sec = generate(model, diff, n, batch=bs, **kw)
         rows[label] = {**score(imgs, None, ref, with_clip=False, n_small=nd if nd < N else None), "sec_per_img": sec,
                        "train_step": meta["step"]}

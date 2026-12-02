@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--good-per-cat", type=int, default=40)
     ap.add_argument("--out", default=str(DEFAULT_LORA))
+    ap.add_argument("--ckpt-every", type=int, default=250, help="resume point (LoRA + optimizer + RNG) every N steps")
     args = ap.parse_args()
 
     from diffusers import AutoencoderKL, DDPMScheduler, StableDiffusionPipeline, UNet2DConditionModel
@@ -52,9 +53,9 @@ def main():
     from peft.utils import get_peft_model_state_dict
     from transformers import CLIPTextModel, CLIPTokenizer
 
-    dev = "cuda"
+    dev = "cuda" if torch.cuda.is_available() else "cpu"  # CPU only for the tiny smoke/resume test
     tiny = "hf-internal-testing" in args.base
-    dtype = torch.float16
+    dtype = torch.float16 if dev == "cuda" else torch.float32
     variant = None if tiny else "fp16"
     torch.manual_seed(0)
     rng = np.random.default_rng(0)
@@ -103,17 +104,52 @@ def main():
     print(f"LoRA params: {sum(p.numel() for p in params) / 1e6:.2f}M", flush=True)
     opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=1e-2)
     noise_sched = DDPMScheduler.from_pretrained(args.base, subfolder="scheduler")
-    scaler = torch.amp.GradScaler("cuda")
+    scaler = torch.amp.GradScaler("cuda", enabled=dev == "cuda")
     bs = args.batch_size
+
+    # ---- resume point: a disconnect mid-fine-tune continues from the last save instead of step 0 ----
+    out = Path(args.out)
+    resume = out / "resume.pt"
+    named = {n: p for n, p in unet.named_parameters() if p.requires_grad}
+
+    def save_resume(step):
+        out.mkdir(parents=True, exist_ok=True)
+        tmp = resume.with_suffix(".tmp")
+        torch.save({"lora": {n: p.detach().cpu() for n, p in named.items()}, "opt": opt.state_dict(),
+                    "scaler": scaler.state_dict(), "step": step, "np_rng": rng.bit_generator.state,
+                    "torch_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state_all() if dev == "cuda" else None}, tmp)
+        tmp.replace(resume)
+
+    start = 1
+    if resume.exists():
+        try:
+            ck = torch.load(resume, map_location="cpu", weights_only=False)
+            if set(ck["lora"]) != set(named):
+                raise ValueError("LoRA layout changed since the save")
+            with torch.no_grad():
+                for n, p in named.items():
+                    p.copy_(ck["lora"][n].to(p.device, p.dtype))
+            opt.load_state_dict(ck["opt"])
+            scaler.load_state_dict(ck["scaler"])
+            rng.bit_generator.state = ck["np_rng"]
+            torch.set_rng_state(ck["torch_rng"])
+            if ck["cuda_rng"] is not None and dev == "cuda":
+                torch.cuda.set_rng_state_all(ck["cuda_rng"])
+            start = ck["step"] + 1
+            print(f"resumed LoRA fine-tune at step {ck['step']}", flush=True)
+        except Exception as e:
+            print(f"WARNING: {resume} is unreadable ({type(e).__name__}: {e}); starting the fine-tune over", flush=True)
+
     unet.train()
-    for step in range(1, args.steps + 1):
+    for step in range(start, args.steps + 1):
         i = torch.from_numpy(rng.integers(0, len(items), bs))
         v = torch.from_numpy(rng.integers(0, 8, bs))
         z0 = L[i, v].to(dev).float()
         noise = torch.randn_like(z0)
         t = torch.randint(0, noise_sched.config.num_train_timesteps, (bs,), device=dev)
         zt = noise_sched.add_noise(z0, noise, t)
-        with torch.autocast("cuda", dtype=dtype):
+        with torch.autocast("cuda", dtype=torch.float16, enabled=dev == "cuda"):
             pred = unet(zt, t, E[i].to(dev)).sample
         loss = F.mse_loss(pred.float(), noise)
         opt.zero_grad(set_to_none=True)
@@ -122,14 +158,17 @@ def main():
         torch.nn.utils.clip_grad_norm_(params, 1.0)
         scaler.step(opt); scaler.update()
         if step % 50 == 0 or step == args.steps:
-            print(f"step {step} loss {loss.item():.4f} mem {torch.cuda.max_memory_allocated() / 1e9:.2f}GB", flush=True)
+            mem = torch.cuda.max_memory_allocated() / 1e9 if dev == "cuda" else 0.0
+            print(f"step {step} loss {loss.item():.4f} mem {mem:.2f}GB", flush=True)
+        if step % args.ckpt_every == 0 and step < args.steps:
+            save_resume(step)
 
-    out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     unet = unet.to(torch.float32)
     StableDiffusionPipeline.save_lora_weights(out, unet_lora_layers=convert_state_dict_to_diffusers(get_peft_model_state_dict(unet)),
                                               safe_serialization=True)
     (out / "train_args.txt").write_text(repr(vars(args)))
+    resume.unlink(missing_ok=True)  # finished; the stage marker now covers it
     print(f"saved LoRA to {out}")
 
 

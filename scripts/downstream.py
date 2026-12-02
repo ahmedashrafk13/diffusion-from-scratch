@@ -181,10 +181,19 @@ def main():
     args.seeds = args.seeds or profile.P["cls_seeds" if args.task == "cls" else "det_seeds"]
     out = profile.RESULTS / f"downstream_{args.task}.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = set()
-    if out.exists():
-        for line in out.read_text().splitlines():
-            r = json.loads(line); done.add((r["cat"], r["arm"], r["seed"]))
+    done, good, raw = set(), [], out.read_text() if out.exists() else ""
+    for line in raw.splitlines():
+        try:
+            r = json.loads(line)
+            done.add((r["cat"], r["arm"], r["seed"])); good.append(line)
+        except (json.JSONDecodeError, KeyError):
+            print(f"dropping a partial results line (interrupted write): {line[:80]!r}", flush=True)
+    if raw and (len(good) != len(raw.splitlines()) or not raw.endswith("\n")):
+        tmp = out.with_suffix(".tmp")
+        tmp.write_text("".join(l + "\n" for l in good))
+        tmp.replace(out)  # rewrite clean, so the next append starts on its own line
+    if done:
+        print(f"resuming: {len(done)} runs already in {out.name}", flush=True)
     fn = run_cls if args.task == "cls" else run_det
     for seed in args.seeds:
         for cat in args.cats:

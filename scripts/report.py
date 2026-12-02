@@ -78,7 +78,13 @@ def load_down(task):
     p = RES / f"downstream_{task}.jsonl"
     if not p.exists():
         return []
-    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+    rows = []
+    for l in p.read_text().splitlines():
+        try:
+            rows.append(json.loads(l))
+        except json.JSONDecodeError:  # a line cut off by a disconnect; downstream.py drops it on its next run
+            pass
+    return rows
 
 
 def paired_deltas(recs, metric):
