@@ -1,0 +1,13 @@
+.venv/
+/data/
+/runs/
+/runs_smoke/
+/results_smoke/
+/logs/
+/logs_smoke/
+/results/cache/
+/results/.smoke_ok
+__pycache__/
+*.pt
+*.tmp
+.pytest_cache/

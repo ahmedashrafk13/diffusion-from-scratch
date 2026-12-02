@@ -1,0 +1,23 @@
+# torch / torchvision: install the CUDA build for your GPU from https://pytorch.org (developed on torch 2.7.1+cu118)
+torch>=2.3
+torchvision>=0.18
+numpy>=1.26
+scipy
+scikit-learn
+pillow
+tqdm
+matplotlib
+opencv-python-headless
+pyarrow
+huggingface_hub
+pytorch-fid          # InceptionV3 weights for FID/KID (math is in dfs/metrics.py)
+open_clip_torch      # CLIP Score / diversity
+torchmetrics         # detection mAP
+pycocotools
+# Stable Diffusion stage only
+diffusers>=0.30
+transformers
+accelerate
+peft
+gradio>=4
+pytest
