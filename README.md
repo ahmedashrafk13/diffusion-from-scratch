@@ -1,5 +1,7 @@
 # CNN Diffusion Model From Scratch + Synthetic Data Engine
 
+[![CI](https://github.com/ahmedashrafk13/diffusion-from-scratch/actions/workflows/tests.yml/badge.svg)](https://github.com/ahmedashrafk13/diffusion-from-scratch/actions/workflows/tests.yml)
+
 A convolutional diffusion model implemented from the equations (U-Net, noise schedules, DDPM and DDIM sampling,
 classifier-free guidance), then used to generate synthetic defect data for MVTec AD. The project tests whether
 that data actually improves a downstream defect classifier and detector.
