@@ -9,7 +9,7 @@ that data actually improves a downstream defect classifier and detector.
 **Problem.** Generative models are usually used through a library call. This project implements the generative
 process itself, then answers a practical question: *does synthetic data from the model improve performance on a
 real industrial task?* The downstream change is the headline result. It is reported as measured, whether it is
-positive, negative, or no effect.
+positive, negative, or no effect. **Status: built and tested, full training run still to do.**
 
 ## What is built
 
@@ -62,7 +62,9 @@ identities (w=0 → unconditional, w=1 → conditional).
 ## Results
 
 <!-- RESULTS:START -->
-_Results are written here by `scripts/report.py` after the pipeline runs (see "Reproduce")._
+**Not trained yet.** The code is complete and the whole pipeline passes a small smoke run, but the full training run
+(about 9 to 13 hours on a free Colab T4) has not been done, so there are no results to report. `scripts/report.py`
+writes them here after the run (see "Reproduce")._
 <!-- RESULTS:END -->
 
 ## Reproduce
