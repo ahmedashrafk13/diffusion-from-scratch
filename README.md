@@ -64,7 +64,7 @@ identities (w=0 → unconditional, w=1 → conditional).
 <!-- RESULTS:START -->
 **Not trained yet.** The code is complete and the whole pipeline passes a small smoke run, but the full training run
 (about 9 to 13 hours on a free Colab T4) has not been done, so there are no results to report. `scripts/report.py`
-writes them here after the run (see "Reproduce")._
+writes them here after the run (see "Reproduce").
 <!-- RESULTS:END -->
 
 ## Reproduce
